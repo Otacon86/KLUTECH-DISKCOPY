@@ -9,10 +9,12 @@
 *.ima
 *.zip
 bin/
-BIN/
+BIN/DOS/
 obj/
 OBJ/
 build/
 release/
 RELEASE/
+*.log
+path.txt
 Releases/
