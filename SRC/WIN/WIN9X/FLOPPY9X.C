@@ -37,8 +37,17 @@ int Floppy9X_ReadDisk(u8 drive_letter, u8 *image_buffer, u32 image_size, const G
     if (hDevice == INVALID_HANDLE_VALUE) {
         char msg[256];
         DWORD err = GetLastError();
-        wsprintf(msg, "Zugriff auf Diskettenlaufwerk %c: fehlgeschlagen (Fehler %lu).\nMedium eingelegt oder Rechte pruefen.",
-                 drive_letter, err);
+        if (err == 2) {
+            wsprintf(msg, "Zugriff auf Diskettenlaufwerk %c: fehlgeschlagen (Fehler %lu).\n\n"
+                          "Mögliche Ursachen:\n"
+                          "- Kein Disketten-Image in der VM/Emulation eingelegt\n"
+                          "- Laufwerk %c: existiert nicht oder ist nicht bereit\n"
+                          "- Direkter Laufwerkszugriff von der Umgebung blockiert",
+                     drive_letter, err, drive_letter);
+        } else {
+            wsprintf(msg, "Zugriff auf Diskettenlaufwerk %c: fehlgeschlagen (Fehler %lu).\nMedium eingelegt oder Rechte pruefen.",
+                     drive_letter, err);
+        }
         MessageBox(hwnd_parent, msg, "Windows Floppy I/O Fehler", MB_OK | MB_ICONERROR);
         return 0;
     }
@@ -64,8 +73,17 @@ int Floppy9X_ReadDisk(u8 drive_letter, u8 *image_buffer, u32 image_size, const G
     CloseHandle(hDevice);
 
     if (!success) {
-        char msg[160];
-        wsprintf(msg, "Fehler beim Lesen der Diskette (Fehler %lu).", GetLastError());
+        char msg[256];
+        DWORD err = GetLastError();
+        if (err == 2) {
+            wsprintf(msg, "Fehler beim Lesen der Diskette (Fehler %lu).\n\n"
+                          "Mögliche Ursachen:\n"
+                          "- Kein Disketten-Image in der VM/Emulation eingelegt\n"
+                          "- Laufwerk %c: nicht bereit oder nicht vorhanden",
+                     err, drive_letter);
+        } else {
+            wsprintf(msg, "Fehler beim Lesen der Diskette (Fehler %lu).", err);
+        }
         MessageBox(hwnd_parent, msg, "Floppy I/O", MB_OK | MB_ICONERROR);
     }
     return success;
@@ -92,8 +110,17 @@ int Floppy9X_WriteDisk(u8 drive_letter, const u8 *image_buffer, u32 image_size, 
     if (hDevice == INVALID_HANDLE_VALUE) {
         char msg[256];
         DWORD err = GetLastError();
-        wsprintf(msg, "Schreibzugriff auf Diskettenlaufwerk %c: fehlgeschlagen (Fehler %lu).\nSchreibschutz aktiv oder kein Medium eingelegt?",
-                 drive_letter, err);
+        if (err == 2) {
+            wsprintf(msg, "Schreibzugriff auf Diskettenlaufwerk %c: fehlgeschlagen (Fehler %lu).\n\n"
+                          "Mögliche Ursachen:\n"
+                          "- Kein Disketten-Image in der VM/Emulation eingelegt\n"
+                          "- Laufwerk %c: existiert nicht oder ist nicht bereit\n"
+                          "- Direkter Laufwerkszugriff von der Umgebung blockiert",
+                     drive_letter, err, drive_letter);
+        } else {
+            wsprintf(msg, "Schreibzugriff auf Diskettenlaufwerk %c: fehlgeschlagen (Fehler %lu).\nSchreibschutz aktiv oder kein Medium eingelegt?",
+                     drive_letter, err);
+        }
         MessageBox(hwnd_parent, msg, "Windows Floppy I/O Fehler", MB_OK | MB_ICONERROR);
         return 0;
     }
@@ -120,8 +147,17 @@ int Floppy9X_WriteDisk(u8 drive_letter, const u8 *image_buffer, u32 image_size, 
     CloseHandle(hDevice);
 
     if (!success) {
-        char msg[160];
-        wsprintf(msg, "Fehler beim Schreiben der Diskette (Fehler %lu).", GetLastError());
+        char msg[256];
+        DWORD err = GetLastError();
+        if (err == 2) {
+            wsprintf(msg, "Fehler beim Schreiben der Diskette (Fehler %lu).\n\n"
+                          "Mögliche Ursachen:\n"
+                          "- Kein Disketten-Image in der VM/Emulation eingelegt\n"
+                          "- Laufwerk %c: nicht bereit oder nicht vorhanden",
+                     err, drive_letter);
+        } else {
+            wsprintf(msg, "Fehler beim Schreiben der Diskette (Fehler %lu).", err);
+        }
         MessageBox(hwnd_parent, msg, "Floppy I/O", MB_OK | MB_ICONERROR);
     }
     return success;

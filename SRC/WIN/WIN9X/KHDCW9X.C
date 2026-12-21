@@ -113,7 +113,7 @@ void FreeImage(void)
     g_current_file[0] = '\0';
     SetWindowText(UI_GetLabelEditWnd(), "");
     UI_ClearListView();
-    UI_UpdateStatusBarFull(NULL, 0, 0, 0);
+    UI_UpdateStatusBarFull(NULL, 0, 0, 0, "\\");
 }
 
 void OnFileNew(HWND hwnd)
@@ -145,8 +145,8 @@ void OnFileNew(HWND hwnd)
 
     SetWindowText(UI_GetLabelEditWnd(), label);
     UI_UpdateStatus("Neues Disk-Image formatiert.");
-    UI_PopulateListView(g_image_buffer, g_image_size, g_current_geo, g_is_mk86);
-    UI_UpdateStatusBarFull(g_current_geo, g_image_size, g_is_mk86, 1);
+    UI_PopulateListView(g_image_buffer, g_image_size, g_current_geo, g_is_mk86, g_current_cluster);
+    UI_UpdateStatusBarFull(g_current_geo, g_image_size, g_is_mk86, 1, g_current_path);
 }
 
 void OnFileOpen(HWND hwnd)
@@ -236,8 +236,8 @@ void OnFileOpen(HWND hwnd)
         }
 
         UI_UpdateStatus("Image geladen.");
-        UI_PopulateListView(g_image_buffer, g_image_size, g_current_geo, g_is_mk86);
-        UI_UpdateStatusBarFull(g_current_geo, g_image_size, g_is_mk86, g_crc_status_ok);
+        UI_PopulateListView(g_image_buffer, g_image_size, g_current_geo, g_is_mk86, g_current_cluster);
+        UI_UpdateStatusBarFull(g_current_geo, g_image_size, g_is_mk86, g_crc_status_ok, g_current_path);
     }
 }
 
@@ -268,7 +268,7 @@ void OnFileSaveAs(HWND hwnd)
             g_crc_status_ok = 1;
             lstrcpyn(g_current_file, szFile, MAX_PATH);
             UI_UpdateStatus("Image gespeichert.");
-            UI_UpdateStatusBarFull(g_current_geo, g_image_size, g_is_mk86, g_crc_status_ok);
+            UI_UpdateStatusBarFull(g_current_geo, g_image_size, g_is_mk86, g_crc_status_ok, g_current_path);
         }
     }
 }
@@ -289,7 +289,7 @@ void OnFileSave(HWND hwnd)
         g_is_mk86 = is_mk86;
         g_crc_status_ok = 1;
         UI_UpdateStatus("Image gespeichert.");
-        UI_UpdateStatusBarFull(g_current_geo, g_image_size, g_is_mk86, g_crc_status_ok);
+        UI_UpdateStatusBarFull(g_current_geo, g_image_size, g_is_mk86, g_crc_status_ok, g_current_path);
     }
 }
 
@@ -360,7 +360,7 @@ void OnImgAddFile(HWND hwnd)
 
         if (FAT12_AddFile(g_image_buffer, g_image_size, g_current_geo, g_is_mk86, szFile, fname)) {
             g_computed_crc = ComputeBufferCRC32(g_image_buffer, g_image_size);
-            UI_PopulateListView(g_image_buffer, g_image_size, g_current_geo, g_is_mk86);
+            UI_PopulateListView(g_image_buffer, g_image_size, g_current_geo, g_is_mk86, g_current_cluster);
             UI_UpdateStatus("Datei zum Image hinzugefuegt.");
             MessageBox(hwnd, "Datei erfolgreich zum Image hinzugefuegt.", "Hinzufuegen", MB_OK | MB_ICONINFORMATION);
         } else {
@@ -383,7 +383,7 @@ void OnImgDelFile(HWND hwnd)
         MessageBox(hwnd, "Moechten Sie diese Datei wirklich aus dem Image entfernen?", "Datei entfernen", MB_YESNO | MB_ICONQUESTION) == IDYES) {
         if (FAT12_RemoveFile(g_image_buffer, g_image_size, g_current_geo, g_is_mk86, filename)) {
             g_computed_crc = ComputeBufferCRC32(g_image_buffer, g_image_size);
-            UI_PopulateListView(g_image_buffer, g_image_size, g_current_geo, g_is_mk86);
+            UI_PopulateListView(g_image_buffer, g_image_size, g_current_geo, g_is_mk86, g_current_cluster);
             UI_UpdateStatus("Datei aus Image entfernt.");
         } else {
             MessageBox(hwnd, "Fehler beim Entfernen der Datei.", "Fehler", MB_OK | MB_ICONERROR);
@@ -425,7 +425,7 @@ void OnFloppyRead(HWND hwnd, u8 drive)
             if (FAT12_GetLabel(g_image_buffer, g_image_size, g_current_geo, g_is_mk86, lbl, sizeof(lbl))) {
                 SetWindowText(UI_GetLabelEditWnd(), lbl);
             }
-            UI_PopulateListView(g_image_buffer, g_image_size, g_current_geo, g_is_mk86);
+            UI_PopulateListView(g_image_buffer, g_image_size, g_current_geo, g_is_mk86, g_current_cluster);
             UI_UpdateStatus("Diskette erfolgreich eingelesen.");
         }
     }
@@ -500,6 +500,14 @@ void OnOptionsDefaultFmt(HWND hwnd)
     MessageBox(hwnd, msg, "Standardformat", MB_OK | MB_ICONINFORMATION);
 }
 
+static void RefreshListView(void)
+{
+    if (g_image_buffer) {
+        UI_PopulateListView(g_image_buffer, g_image_size, g_current_geo, g_is_mk86, g_current_cluster);
+        UI_UpdateStatus("Ordner gewechselt.");
+    }
+}
+
 int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow)
 {
     HWND hwnd;
@@ -512,6 +520,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     if (!hwnd) {
         return 1;
     }
+    UI_SetListViewRefreshCallback(RefreshListView);
 
     while (GetMessage(&msg, NULL, 0, 0)) {
         TranslateMessage(&msg);

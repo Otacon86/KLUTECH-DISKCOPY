@@ -80,13 +80,21 @@
 /* UI-Export-Funktionen */
 HWND    UI_CreateMainWnd(HINSTANCE hInstance, int nCmdShow);
 void    UI_UpdateStatus(const char *msg);
-void    UI_UpdateStatusBarFull(const GEOMETRY *geo, u32 image_size, int is_mk86, int crc_ok);
-void    UI_PopulateListView(const u8 *image_buffer, u32 image_size, const GEOMETRY *geo, int is_mk86);
+void    UI_UpdateStatusBarFull(const GEOMETRY *geo, u32 image_size, int is_mk86, int crc_ok, const char *path);
+void    UI_PopulateListView(const u8 *image_buffer, u32 image_size, const GEOMETRY *geo, int is_mk86, u16 start_cluster);
 void    UI_ClearListView(void);
 HWND    UI_GetLabelEditWnd(void);
 HWND    UI_GetMainWnd(void);
 HWND    UI_GetTreeViewWnd(void);
 HWND    UI_GetToolbarWnd(void);
+
+/* Pfad-Navigation */
+extern char g_current_path[260];
+extern u16  g_current_cluster;
+const char *UI_GetCurrentPath(void);
+void    UI_SetCurrentPath(const char *path);
+u16     UI_GetCurrentCluster(void);
+void    UI_SetCurrentCluster(u16 cluster);
 
 /* Groessenänderung und Benachrichtigungen */
 void    UI_OnSize(HWND hwnd, WPARAM wParam, LPARAM lParam);

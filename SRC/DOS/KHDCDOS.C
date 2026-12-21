@@ -199,6 +199,8 @@ int main(void)
                         res = Img_SaveRaw(fname, xms_handle, &cur_geo);
                         if (res == 0) {
                             sprintf(status, "Gespeichert als %s (Raw-Image)!", fname);
+                        } else if (res == -8) {
+                            strcpy(status, "Kein Image im XMS geladen.");
                         } else {
                             sprintf(status, "Fehler beim Speichern von %s (Code %d)", fname, res);
                         }
@@ -210,6 +212,8 @@ int main(void)
                         res = Img_SaveMK86(fname, xms_handle, &cur_geo, label);
                         if (res == 0) {
                             sprintf(status, "Gespeichert als %s (MK86, CRC32)!", fname);
+                        } else if (res == -8) {
+                            strcpy(status, "Kein Image im XMS geladen.");
                         } else {
                             sprintf(status, "Fehler beim Speichern von %s (Code %d)", fname, res);
                         }

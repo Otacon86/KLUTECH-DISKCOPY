@@ -27,6 +27,10 @@ static int g_splitterDragStartPos = 0;
 static int g_introAnimStep = 0;
 static int g_introPlaying = 1;
 
+/* ---------- Pfad-Navigation ---------- */
+char g_current_path[260] = "\\";
+u16  g_current_cluster = 0;
+
 extern const GEOMETRY GEOS[];
 static const GEOMETRY *g_dlgResultGeo = NULL;
 static char g_dlgResultLabel[12] = "";
@@ -52,10 +56,10 @@ extern void FreeImage(void);
 HWND UI_GetLabelEditWnd(void) { return g_hwndLabelEdt; }
 HWND UI_GetMainWnd(void) { return g_hWndMain; }
 HWND UI_GetTreeViewWnd(void) { return g_hwndTree; }
-void UI_UpdateStatusBarFull(const GEOMETRY *geo, u32 image_size, int is_mk86, int crc_ok)
+void UI_UpdateStatusBarFull(const GEOMETRY *geo, u32 image_size, int is_mk86, int crc_ok, const char *path)
 {
-    char szFmt[64]; char szGeom[64]; char szCrc[64]; char szBuf[256];
-    lstrcpy(szFmt, "Format: Unbekannt"); lstrcpy(szGeom, "Geometrie: C/H/S"); lstrcpy(szCrc, "CRC32: --");
+    char szFmt[64]; char szGeom[64]; char szCrc[64]; char szPath[128]; char szBuf[384];
+    lstrcpy(szFmt, "Format: Unbekannt"); lstrcpy(szGeom, "Geometrie: C/H/S"); lstrcpy(szCrc, "CRC32: --"); lstrcpy(szPath, "Pfad: \\");
     if (geo) {
         wsprintf(szFmt, "Format: %s", geo->name);
         wsprintf(szGeom, "Geometrie: %u/%u/%u", geo->cylinders, geo->heads, geo->sectors);
@@ -64,18 +68,29 @@ void UI_UpdateStatusBarFull(const GEOMETRY *geo, u32 image_size, int is_mk86, in
         if (is_mk86) wsprintf(szCrc, "CRC32: %s", crc_ok ? "OK" : "FEHLER");
         else lstrcpy(szCrc, "CRC32: Raw/IMG");
     }
-    wsprintf(szBuf, "%s | %s | %s", szFmt, szGeom, szCrc);
+    if (path && path[0]) {
+        wsprintf(szPath, "Pfad: %s", path);
+    }
+    wsprintf(szBuf, "%s | %s | %s | %s", szFmt, szGeom, szCrc, szPath);
     if (g_hwndStatus) SendMessage(g_hwndStatus, SB_SETTEXT, 0, (LPARAM)szBuf);
 }
 
 void UI_ClearListView(void) { if (g_hwndList) ListView_DeleteAllItems(g_hwndList); }
+
+const char *UI_GetCurrentPath(void) { return g_current_path; }
+void UI_SetCurrentPath(const char *path) { if (path) lstrcpyn(g_current_path, path, sizeof(g_current_path)); }
+u16 UI_GetCurrentCluster(void) { return g_current_cluster; }
+void UI_SetCurrentCluster(u16 cluster) { g_current_cluster = cluster; }
+
+static ListViewRefreshFunc g_listview_refresh_callback = NULL;
+void UI_SetListViewRefreshCallback(ListViewRefreshFunc cb) { g_listview_refresh_callback = cb; }
 HWND UI_GetToolbarWnd(void) { return g_hwndToolbar; }
 void UI_UpdateStatus(const char *msg) { if (g_hwndStatus) SendMessage(g_hwndStatus, SB_SETTEXT, 0, (LPARAM)msg); }
 
-static void ListViewCallbackAdapter(const char *name, u32 size, int is_dir, u16 date, u16 time, u8 attr)
+static void ListViewCallbackAdapter(const char *name, u32 size, int is_dir, u16 date, u16 time, u8 attr, u16 entry_cluster)
 {
     char size_buf[32]; char type_buf[32]; char date_buf[32]; LVITEM lvi; int count;
-    (void)time; (void)attr;
+    (void)time;
     if (is_dir) { lstrcpy(type_buf, "Ordner"); lstrcpy(size_buf, "<DIR>"); }
     else { lstrcpy(type_buf, "Datei"); wsprintf(size_buf, "%lu Bytes", size); }
     {
@@ -85,19 +100,36 @@ static void ListViewCallbackAdapter(const char *name, u32 size, int is_dir, u16 
     }
     count = ListView_GetItemCount(g_hwndList);
     memset(&lvi, 0, sizeof(lvi));
-    lvi.mask = LVIF_TEXT; lvi.iItem = count; lvi.iSubItem = 0; lvi.pszText = (LPSTR)name;
+    lvi.mask = LVIF_TEXT | LVIF_PARAM; lvi.iItem = count; lvi.iSubItem = 0; lvi.pszText = (LPSTR)name; lvi.lParam = (LPARAM)entry_cluster;
     ListView_InsertItem(g_hwndList, &lvi);
     ListView_SetItemText(g_hwndList, count, 1, size_buf);
     ListView_SetItemText(g_hwndList, count, 2, type_buf);
     ListView_SetItemText(g_hwndList, count, 3, date_buf);
 }
 
-void UI_PopulateListView(const u8 *image_buffer, u32 image_size, const GEOMETRY *geo, int is_mk86)
+void UI_PopulateListView(const u8 *image_buffer, u32 image_size, const GEOMETRY *geo, int is_mk86, u16 start_cluster)
 {
     UI_ClearListView();
-    if (!image_buffer || !geo) { UI_UpdateStatusBarFull(geo, image_size, is_mk86, 0); return; }
-    FAT12_ReadDirectory(image_buffer, image_size, geo, is_mk86, ListViewCallbackAdapter);
-    UI_UpdateStatusBarFull(geo, image_size, is_mk86, 1);
+    if (!image_buffer || !geo) { UI_UpdateStatusBarFull(geo, image_size, is_mk86, 0, g_current_path); return; }
+
+    /* ".." Eintrag hinzufügen, wenn wir nicht im Root sind */
+    if (start_cluster != 0) {
+        LVITEM lvi;
+        int count = ListView_GetItemCount(g_hwndList);
+        memset(&lvi, 0, sizeof(lvi));
+        lvi.mask = LVIF_TEXT | LVIF_PARAM;
+        lvi.iItem = count;
+        lvi.iSubItem = 0;
+        lvi.pszText = "..";
+        lvi.lParam = 0xFFFF;
+        ListView_InsertItem(g_hwndList, &lvi);
+        ListView_SetItemText(g_hwndList, count, 1, "<DIR>");
+        ListView_SetItemText(g_hwndList, count, 2, "Ordner");
+        ListView_SetItemText(g_hwndList, count, 3, "-");
+    }
+
+    FAT12_ReadDirectory(image_buffer, image_size, geo, is_mk86, start_cluster, ListViewCallbackAdapter);
+    UI_UpdateStatusBarFull(geo, image_size, is_mk86, 1, g_current_path);
 }
 
 UI_CreateToolbar(HWND hwndParent)
@@ -334,6 +366,49 @@ LRESULT UI_OnNotify(HWND hwnd, WPARAM wParam, LPARAM lParam)
         case IDM_FLOPPY_WRITEB: lstrcpy(lpttt->szText, "Image auf Diskette B: schreiben"); break;
         case IDM_IMG_INFO:      lstrcpy(lpttt->szText, "Image-Info / CRC32 pruefen"); break;
         default:                lstrcpy(lpttt->szText, ""); break;
+        }
+    }
+
+    /* Doppelklick auf ListView-Eintrag */
+    if (hdr && hdr->hwndFrom == g_hwndList && hdr->code == NM_DBLCLK) {
+        NMITEMACTIVATE *lnma = (NMITEMACTIVATE *)lParam;
+        int sel = lnma->iItem;
+        if (sel >= 0) {
+            LVITEM lvi;
+            char type_buf[32];
+            memset(&lvi, 0, sizeof(lvi));
+            lvi.mask = LVIF_PARAM | LVIF_TEXT;
+            lvi.iItem = sel;
+            lvi.iSubItem = 0;
+            ListView_GetItem(g_hwndList, &lvi);
+            ListView_GetItemText(g_hwndList, sel, 2, type_buf, sizeof(type_buf));
+
+            if (lstrcmpi(type_buf, "Ordner") == 0) {
+                u16 cluster = (u16)lvi.lParam;
+                if (cluster == 0xFFFF) {
+                    char *last_backslash = g_current_path + lstrlen(g_current_path) - 1;
+                    while (last_backslash > g_current_path && *last_backslash != '\\') last_backslash--;
+                    if (last_backslash == g_current_path) {
+                        lstrcpy(g_current_path, "\\");
+                        g_current_cluster = 0;
+                    } else {
+                        *last_backslash = '\0';
+                        g_current_cluster = 0;
+                    }
+                } else {
+                    char new_path[260];
+                    char item_name[32];
+                    ListView_GetItemText(g_hwndList, sel, 0, item_name, sizeof(item_name));
+                    if (lstrcmpi(g_current_path, "\\") == 0) {
+                        wsprintf(new_path, "\\%s", item_name);
+                    } else {
+                        wsprintf(new_path, "%s\\%s", g_current_path, item_name);
+                    }
+                    lstrcpyn(g_current_path, new_path, sizeof(g_current_path));
+                    g_current_cluster = cluster;
+                }
+                if (g_listview_refresh_callback) g_listview_refresh_callback();
+            }
         }
     }
     return 0;

@@ -183,29 +183,69 @@ int FAT12_FormatImage(u8 *image_buffer, const GEOMETRY *geo, const char *label)
     return 1;
 }
 
+static void FAT12_ReadClusterDir(const u8 *image_buffer, u32 image_size, const GEOMETRY *geo,
+                                 u32 fat_offset, u32 data_offset, u32 cluster_bytes,
+                                 u16 start_cluster,
+                                 void (*callback)(const char *name, u32 size, int is_dir, u16 date, u16 time, u8 attr, u16 start_cluster))
+{
+    const u8 *fat_tbl = image_buffer + fat_offset;
+    u32 fat_bytes = (u32)((data_offset - fat_offset) / 2UL);
+    u16 cluster = start_cluster;
+
+    while (cluster >= 0x002 && cluster < 0xFF8) {
+        u32 off = data_offset + (u32)(cluster - 2) * cluster_bytes;
+        const FAT12_DIR_ENTRY *dir = (const FAT12_DIR_ENTRY *)(image_buffer + off);
+        int max_entries = (int)(cluster_bytes / sizeof(FAT12_DIR_ENTRY));
+        int i;
+
+        for (i = 0; i < max_entries; i++) {
+            char disp[32];
+            if (dir[i].name[0] == 0x00) return;
+            if ((u8)dir[i].name[0] == 0xE5) continue;
+            if (dir[i].attr & 0x08) continue;
+            if (dir[i].attr == 0x0F) continue;
+            FormatDirEntryDisplayName(dir[i].name, disp, sizeof(disp));
+            callback(disp, dir[i].size, (dir[i].attr & 0x10) ? 1 : 0, dir[i].date, dir[i].time, dir[i].attr, dir[i].cluster);
+        }
+        cluster = FAT12_ReadEntry(fat_tbl, fat_bytes, cluster);
+    }
+}
+
 int FAT12_ReadDirectory(const u8 *image_buffer, u32 image_size, const GEOMETRY *geo, int is_mk86,
-                        void (*callback)(const char *name, u32 size, int is_dir, u16 date, u16 time, u8 attr))
+                        u16 start_cluster,
+                        void (*callback)(const char *name, u32 size, int is_dir, u16 date, u16 time, u8 attr, u16 start_cluster))
 {
     u32 root_entries, fat_offset, root_offset, data_offset, spc;
     u32 hdr_off = is_mk86 ? (u32)sizeof(MK86_HEADER) : 0UL;
-    int i;
-    const FAT12_DIR_ENTRY *dir;
+    u32 cluster_bytes;
 
     if (!image_buffer || !geo || !callback) return 0;
     GetBootSectorParams(geo, &root_entries, &fat_offset, &root_offset, &data_offset, &spc);
+    cluster_bytes = spc * 512UL;
+    fat_offset += hdr_off;
     root_offset += hdr_off;
+    data_offset += hdr_off;
 
-    if (root_offset + (root_entries * sizeof(FAT12_DIR_ENTRY)) > image_size) return 0;
+    if (start_cluster == 0) {
+        /* Root-Verzeichnis */
+        if (root_offset + (root_entries * sizeof(FAT12_DIR_ENTRY)) > image_size) return 0;
 
-    dir = (const FAT12_DIR_ENTRY *)(image_buffer + root_offset);
-    for (i = 0; i < (int)root_entries; i++) {
-        char disp[32];
-        if (dir[i].name[0] == 0x00) break;
-        if ((u8)dir[i].name[0] == 0xE5) continue;
-        if (dir[i].attr & 0x08) continue;
-        if (dir[i].attr == 0x0F) continue;
-        FormatDirEntryDisplayName(dir[i].name, disp, sizeof(disp));
-        callback(disp, dir[i].size, (dir[i].attr & 0x10) ? 1 : 0, dir[i].date, dir[i].time, dir[i].attr);
+        {
+            const FAT12_DIR_ENTRY *dir = (const FAT12_DIR_ENTRY *)(image_buffer + root_offset);
+            int i;
+            for (i = 0; i < (int)root_entries; i++) {
+                char disp[32];
+                if (dir[i].name[0] == 0x00) break;
+                if ((u8)dir[i].name[0] == 0xE5) continue;
+                if (dir[i].attr & 0x08) continue;
+                if (dir[i].attr == 0x0F) continue;
+                FormatDirEntryDisplayName(dir[i].name, disp, sizeof(disp));
+                callback(disp, dir[i].size, (dir[i].attr & 0x10) ? 1 : 0, dir[i].date, dir[i].time, dir[i].attr, dir[i].cluster);
+            }
+        }
+    } else {
+        /* Unterordner anhand des Startclusters lesen */
+        FAT12_ReadClusterDir(image_buffer, image_size, geo, fat_offset, data_offset, cluster_bytes, start_cluster, callback);
     }
     return 1;
 }

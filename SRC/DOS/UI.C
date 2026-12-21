@@ -23,7 +23,7 @@ void UI_ExitVGA(void) { union REGS r; r.x.ax = 0x0003; int86(0x10, &r, &r); VGA_
 
 void UI_DrawFrame(const char *status) {
     int i, x, len; char buf[81];
-    const char *title = "KLUTECH DISK COPY v0.2612 (KDSKCPY) - (c) 2026 Otacon86 [XMS]";
+    const char *title = "KLUTECH DISK COPY v0.2701 (KDSKCPY) - (c) 2026 Otacon86 [XMS]";
     const char *legend = "Legende: R = Gelesen  W = Geschrieben  V = Verify OK  ! = Fehler";
     VGA_Clear(0x17);
     for (i = 0; i < 80; i++) VGA_PutChar(i, 0, ' ', 0x70);

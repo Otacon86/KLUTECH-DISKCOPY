@@ -101,6 +101,9 @@ int Img_SaveMK86(const char *filename, u16 xms_handle, const GEOMETRY *geo, cons
     if (!filename || !filename[0] || !geo || geo->total_bytes == 0UL) {
         return -1;
     }
+    if (!xms_handle) {
+        return -8;  /* Kein Image im XMS geladen (ungueltiger XMS-Handle) */
+    }
 
     Common_InitCRC32();
     buf = AllocFarIOBuf(&buf_size);
@@ -225,6 +228,9 @@ int Img_SaveRaw(const char *filename, u16 xms_handle, const GEOMETRY *geo)
 
     if (!filename || !filename[0] || !geo || geo->total_bytes == 0UL) {
         return -1;
+    }
+    if (!xms_handle) {
+        return -8;  /* Kein Image im XMS geladen (ungueltiger XMS-Handle) */
     }
 
     buf = AllocFarIOBuf(&buf_size);
