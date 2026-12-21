@@ -1,12 +1,5 @@
 #include "kdskcpy.h"
-
-static const GEOMETRY GEOMETRIES[] = {
-    { "360 KB (5.25 DD)",  40, 2,  9,  368640UL },
-    { "720 KB (3.5 DD)",   80, 2,  9,  737280UL },
-    { "1.2 MB (5.25 HD)",  80, 2, 15, 1228800UL },
-    { "1.44 MB (3.5 HD)",  80, 2, 18, 1474560UL },
-    { "1.68 MB (DMF)",     80, 2, 21, 1720320UL }
-};
+#include "../COMMON/KDCOMMON.H"
 
 /* DMA-sicheren Spur-Puffer auf volle Segmentgrenze normalisieren */
 static u8 far *AllocDMABuffer(u16 size, u8 far **raw_ptr)
@@ -95,31 +88,6 @@ static int WriteXMSToDisk(u8 drive, u16 xms_handle, const GEOMETRY *geo, u8 far 
     return 0;
 }
 
-static char ToUpperCh(char c)
-{
-    if (c >= 'a' && c <= 'z') {
-        return (char)(c - ('a' - 'A'));
-    }
-    return c;
-}
-
-static int EndsWithICase(const char *str, const char *suffix)
-{
-    size_t slen, xlen, i;
-
-    slen = strlen(str);
-    xlen = strlen(suffix);
-    if (slen < xlen) {
-        return 0;
-    }
-    for (i = 0; i < xlen; i++) {
-        if (ToUpperCh(str[slen - xlen + i]) != ToUpperCh(suffix[i])) {
-            return 0;
-        }
-    }
-    return 1;
-}
-
 static void EnsureM86Extension(char *fname, int buf_size)
 {
     int i, last_sep, has_dot, len;
@@ -138,9 +106,6 @@ static void EnsureM86Extension(char *fname, int buf_size)
             has_dot = 1;
             break;
         }
-    }
-    if (!has_dot && (len + 4) < buf_size) {
-        strcat(fname, ".M86");
     }
 }
 
@@ -161,7 +126,7 @@ int main(void)
     xms_handle = 0;
     has_image = 0;
     cur_drive = 0;
-    cur_geo = GEOMETRIES[3];
+    cur_geo = *Common_Geo_GetDefault();
     strcpy(status, "Bereit (XMS aktiv, Laufwerk A:)");
 
     if (!XMS_Init()) {
@@ -191,7 +156,7 @@ int main(void)
         if (choice == 0) {
             break;
         } else if (choice == 1) {
-            cur_geo = GEOMETRIES[3];
+            cur_geo = *Common_Geo_GetDefault();
             sprintf(status, "Lese Diskette %c: ins XMS...", (char)('A' + cur_drive));
             UI_DrawFrame(status);
             res = ReadDiskToXMS(cur_drive, xms_handle, &cur_geo, track_buf);
@@ -227,8 +192,8 @@ int main(void)
                 if (fname[0] == '\0') {
                     strcpy(status, "Speichern abgebrochen.");
                 } else {
-                    EnsureM86Extension(fname, (int)sizeof(fname));
-                    if (EndsWithICase(fname, ".IMG") || EndsWithICase(fname, ".IMA")) {
+                    Common_EnsureM86Extension(fname, (int)sizeof(fname));
+                    if (Common_EndsWithICase(fname, ".IMG") || Common_EndsWithICase(fname, ".IMA")) {
                         sprintf(status, "Speichere Raw-Image %s...", fname);
                         UI_DrawFrame(status);
                         res = Img_SaveRaw(fname, xms_handle, &cur_geo);

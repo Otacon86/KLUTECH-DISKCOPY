@@ -1,42 +1,8 @@
 #include "kdskcpy.h"
+#include "../COMMON/KDCOMMON.H"
 
 #define IO_CHUNK_FAST 16384U
 #define IO_CHUNK_MIN   4096U
-
-static u32 crc_table[256];
-static int crc_ready = 0;
-
-static void InitCRC32(void)
-{
-    u32 c;
-    u16 n, k;
-
-    if (crc_ready) {
-        return;
-    }
-    for (n = 0; n < 256; n++) {
-        c = (u32)n;
-        for (k = 0; k < 8; k++) {
-            if (c & 1UL) {
-                c = 0xEDB88320UL ^ (c >> 1);
-            } else {
-                c = c >> 1;
-            }
-        }
-        crc_table[n] = c;
-    }
-    crc_ready = 1;
-}
-
-static u32 UpdateCRC32(u32 crc, const u8 far *buf, u16 len)
-{
-    u16 i;
-
-    for (i = 0; i < len; i++) {
-        crc = crc_table[(crc ^ buf[i]) & 0xFFU] ^ (crc >> 8);
-    }
-    return crc;
-}
 
 static u8 far *AllocFarIOBuf(u16 *out_chunk_size)
 {
@@ -53,25 +19,6 @@ static u8 far *AllocFarIOBuf(u16 *out_chunk_size)
         return p;
     }
     *out_chunk_size = 0U;
-    return NULL;
-}
-
-const GEOMETRY *Img_DetectBySize(u32 size)
-{
-    static const GEOMETRY table[] = {
-        { "360 KB (5.25 DD)",  40, 2,  9,  368640UL },
-        { "720 KB (3.5 DD)",   80, 2,  9,  737280UL },
-        { "1.2 MB (5.25 HD)",  80, 2, 15, 1228800UL },
-        { "1.44 MB (3.5 HD)",  80, 2, 18, 1474560UL },
-        { "1.68 MB (DMF)",     80, 2, 21, 1720320UL }
-    };
-    int i;
-
-    for (i = 0; i < 5; i++) {
-        if (table[i].total_bytes == size) {
-            return &table[i];
-        }
-    }
     return NULL;
 }
 
@@ -94,7 +41,7 @@ static int StreamXMS_ToFile(FILE *fp, u16 xms_handle, u32 total, u8 far *buf, u1
             return -4;
         }
         if (out_crc) {
-            crc = UpdateCRC32(crc, buf, chunk);
+            crc = Common_UpdateCRC32(crc, buf, chunk);
         }
         if (fwrite(buf, 1, chunk, fp) != chunk) {
             return -5;
@@ -127,7 +74,7 @@ static int StreamFile_ToXMS(FILE *fp, u16 xms_handle, u32 total, u8 far *buf, u1
             return -4;
         }
         if (out_crc) {
-            crc = UpdateCRC32(crc, buf, chunk);
+            crc = Common_UpdateCRC32(crc, buf, chunk);
         }
         if (XMS_CopyToXMS(xms_handle, offset, buf, (u32)chunk) != 0) {
             return -5;
@@ -155,7 +102,7 @@ int Img_SaveMK86(const char *filename, u16 xms_handle, const GEOMETRY *geo, cons
         return -1;
     }
 
-    InitCRC32();
+    Common_InitCRC32();
     buf = AllocFarIOBuf(&buf_size);
     if (!buf) {
         return -1;
@@ -224,7 +171,7 @@ int Img_LoadMK86(const char *filename, u16 xms_handle, GEOMETRY *geo)
         return -1;
     }
 
-    InitCRC32();
+    Common_InitCRC32();
     fp = fopen(filename, "rb");
     if (!fp) {
         return -1;
@@ -260,7 +207,7 @@ int Img_LoadMK86(const char *filename, u16 xms_handle, GEOMETRY *geo)
         return -6;
     }
 
-    detected = Img_DetectBySize(total);
+    detected = Common_Img_DetectBySize(total);
     geo->name        = detected ? detected->name : "MK86 Image";
     geo->cylinders   = hdr.cylinders;
     geo->heads       = hdr.heads;
@@ -335,7 +282,7 @@ int Img_LoadRaw(const char *filename, u16 xms_handle, GEOMETRY *geo)
         return -2;
     }
 
-    detected = Img_DetectBySize((u32)fsize);
+    detected = Common_Img_DetectBySize((u32)fsize);
     if (!detected) {
         fclose(fp);
         return -2;
