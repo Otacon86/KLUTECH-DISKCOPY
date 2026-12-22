@@ -8,6 +8,8 @@
 #include "KDSKCPYNT_UI.H"
 #include "KHINTRO.H"
 
+#define KH_MAX_DIR_DEPTH 32
+
 static HINSTANCE g_hInst = NULL;
 static HWND g_hWndMain = NULL;
 static HWND g_hwndToolbar = NULL;
@@ -27,9 +29,11 @@ static int g_splitterDragStartPos = 0;
 static int g_introAnimStep = 0;
 static int g_introPlaying = 1;
 
-/* ---------- Pfad-Navigation ---------- */
+/* ---------- Pfad-Navigation + Cluster-Stack ---------- */
 char g_current_path[260] = "\\";
 u16  g_current_cluster = 0;
+static u16 g_cluster_stack[KH_MAX_DIR_DEPTH];
+static int g_cluster_depth = 0;
 
 extern const GEOMETRY GEOS[];
 static const GEOMETRY *g_dlgResultGeo = NULL;
@@ -56,10 +60,17 @@ extern void FreeImage(void);
 HWND UI_GetLabelEditWnd(void) { return g_hwndLabelEdt; }
 HWND UI_GetMainWnd(void) { return g_hWndMain; }
 HWND UI_GetTreeViewWnd(void) { return g_hwndTree; }
+HWND UI_GetToolbarWnd(void) { return g_hwndToolbar; }
+void UI_UpdateStatus(const char *msg) { if (g_hwndStatus) SendMessage(g_hwndStatus, SB_SETTEXT, 0, (LPARAM)msg); }
+
 void UI_UpdateStatusBarFull(const GEOMETRY *geo, u32 image_size, int is_mk86, int crc_ok, const char *path)
 {
     char szFmt[64]; char szGeom[64]; char szCrc[64]; char szPath[128]; char szBuf[384];
-    lstrcpy(szFmt, "Format: Unbekannt"); lstrcpy(szGeom, "Geometrie: C/H/S"); lstrcpy(szCrc, "CRC32: --"); lstrcpy(szPath, "Pfad: \\");
+    lstrcpy(szFmt, "Format: Unbekannt");
+    lstrcpy(szGeom, "Geometrie: C/H/S");
+    lstrcpy(szCrc, "CRC32: --");
+    lstrcpy(szPath, "Pfad: \\");
+
     if (geo) {
         wsprintf(szFmt, "Format: %s", geo->name);
         wsprintf(szGeom, "Geometrie: %u/%u/%u", geo->cylinders, geo->heads, geo->sectors);
@@ -82,25 +93,56 @@ void UI_SetCurrentPath(const char *path) { if (path) lstrcpyn(g_current_path, pa
 u16 UI_GetCurrentCluster(void) { return g_current_cluster; }
 void UI_SetCurrentCluster(u16 cluster) { g_current_cluster = cluster; }
 
-static ListViewRefreshFunc g_listview_refresh_callback = NULL;
+static void UI_SyncTreeLabel(void)
+{
+    HTREEITEM hRoot;
+    TVITEM tvi;
+    if (!g_hwndTree) return;
+    hRoot = TreeView_GetRoot(g_hwndTree);
+    if (!hRoot) return;
+    memset(&tvi, 0, sizeof(tvi));
+    tvi.hItem = hRoot;
+    tvi.mask = TVIF_TEXT;
+    tvi.pszText = g_current_path;
+    TreeView_SetItem(g_hwndTree, &tvi);
+    TreeView_SelectItem(g_hwndTree, hRoot);
+}
+
+void UI_ResetNavigation(void)
+{
+    lstrcpy(g_current_path, "\\");
+    g_current_cluster = 0;
+    g_cluster_depth = 0;
+    UI_SyncTreeLabel();
+}
+
+ListViewRefreshFunc g_listview_refresh_callback = NULL;
 void UI_SetListViewRefreshCallback(ListViewRefreshFunc cb) { g_listview_refresh_callback = cb; }
-HWND UI_GetToolbarWnd(void) { return g_hwndToolbar; }
-void UI_UpdateStatus(const char *msg) { if (g_hwndStatus) SendMessage(g_hwndStatus, SB_SETTEXT, 0, (LPARAM)msg); }
 
 static void ListViewCallbackAdapter(const char *name, u32 size, int is_dir, u16 date, u16 time, u8 attr, u16 entry_cluster)
 {
     char size_buf[32]; char type_buf[32]; char date_buf[32]; LVITEM lvi; int count;
     (void)time;
+    (void)attr;
+
+    if (lstrcmp(name, ".") == 0 || lstrcmp(name, "..") == 0) return;
+
     if (is_dir) { lstrcpy(type_buf, "Ordner"); lstrcpy(size_buf, "<DIR>"); }
     else { lstrcpy(type_buf, "Datei"); wsprintf(size_buf, "%lu Bytes", size); }
     {
-        int yr = ((date >> 9) & 0x7F) + 1980; int mo = (date >> 5) & 0x0F; int da = date & 0x1F;
+        int yr = ((date >> 9) & 0x7F) + 1980;
+        int mo = (date >> 5) & 0x0F;
+        int da = date & 0x1F;
         if (yr >= 1980 && mo >= 1 && mo <= 12 && da >= 1 && da <= 31) wsprintf(date_buf, "%02d.%02d.%04d", da, mo, yr);
         else lstrcpy(date_buf, "-");
     }
     count = ListView_GetItemCount(g_hwndList);
     memset(&lvi, 0, sizeof(lvi));
-    lvi.mask = LVIF_TEXT | LVIF_PARAM; lvi.iItem = count; lvi.iSubItem = 0; lvi.pszText = (LPSTR)name; lvi.lParam = (LPARAM)entry_cluster;
+    lvi.mask = LVIF_TEXT | LVIF_PARAM;
+    lvi.iItem = count;
+    lvi.iSubItem = 0;
+    lvi.pszText = (LPSTR)name;
+    lvi.lParam = (LPARAM)entry_cluster;
     ListView_InsertItem(g_hwndList, &lvi);
     ListView_SetItemText(g_hwndList, count, 1, size_buf);
     ListView_SetItemText(g_hwndList, count, 2, type_buf);
@@ -110,9 +152,12 @@ static void ListViewCallbackAdapter(const char *name, u32 size, int is_dir, u16 
 void UI_PopulateListView(const u8 *image_buffer, u32 image_size, const GEOMETRY *geo, int is_mk86, u16 start_cluster)
 {
     UI_ClearListView();
-    if (!image_buffer || !geo) { UI_UpdateStatusBarFull(geo, image_size, is_mk86, 0, g_current_path); return; }
+    UI_SyncTreeLabel();
+    if (!image_buffer || !geo) {
+        UI_UpdateStatusBarFull(geo, image_size, is_mk86, 0, g_current_path);
+        return;
+    }
 
-    /* ".." Eintrag hinzufügen, wenn wir nicht im Root sind */
     if (start_cluster != 0) {
         LVITEM lvi;
         int count = ListView_GetItemCount(g_hwndList);
@@ -132,7 +177,7 @@ void UI_PopulateListView(const u8 *image_buffer, u32 image_size, const GEOMETRY 
     UI_UpdateStatusBarFull(geo, image_size, is_mk86, 1, g_current_path);
 }
 
-UI_CreateToolbar(HWND hwndParent)
+static void UI_CreateToolbar(HWND hwndParent)
 {
     g_hwndToolbar = CreateWindowEx(0, TOOLBARCLASSNAME, NULL,
         WS_CHILD | WS_VISIBLE | TBSTYLE_FLAT | TBSTYLE_TOOLTIPS | CCS_TOP | CCS_NODIVIDER,
@@ -198,7 +243,6 @@ UI_CreateToolbar(HWND hwndParent)
     }
 }
 
-/* ---------- Baumansicht (TreeView) erstellen ---------- */
 static void UI_CreateTreeView(HWND hwndParent)
 {
     g_hwndTree = CreateWindowEx(WS_EX_CLIENTEDGE, WC_TREEVIEW, "",
@@ -217,7 +261,6 @@ static void UI_CreateTreeView(HWND hwndParent)
     }
 }
 
-/* ---------- Splitter erstellen ---------- */
 static void UI_CreateSplitter(HWND hwndParent)
 {
     g_hwndSplitter = CreateWindow("STATIC", "",
@@ -225,7 +268,6 @@ static void UI_CreateSplitter(HWND hwndParent)
         g_splitterPos, 0, 4, 200, hwndParent, (HMENU)IDC_SPLITTER, g_hInst, NULL);
 }
 
-/* ---------- Layout bei WM_SIZE ---------- */
 void UI_OnSize(HWND hwnd, WPARAM wParam, LPARAM lParam)
 {
     int cx = LOWORD(lParam);
@@ -277,7 +319,6 @@ void UI_OnSize(HWND hwnd, WPARAM wParam, LPARAM lParam)
     }
 }
 
-/* ---------- Splitter-Drag-Behandlung ---------- */
 static int UI_IsPointOnSplitter(HWND hwnd, int x, int y)
 {
     RECT rc;
@@ -344,7 +385,6 @@ static void UI_OnSplitterLButtonUp(void)
     }
 }
 
-/* ---------- WM_NOTIFY-Verarbeitung ---------- */
 LRESULT UI_OnNotify(HWND hwnd, WPARAM wParam, LPARAM lParam)
 {
     LPNMHDR hdr = (LPNMHDR)lParam;
@@ -369,7 +409,6 @@ LRESULT UI_OnNotify(HWND hwnd, WPARAM wParam, LPARAM lParam)
         }
     }
 
-    /* Doppelklick auf ListView-Eintrag */
     if (hdr && hdr->hwndFrom == g_hwndList && hdr->code == NM_DBLCLK) {
         NMITEMACTIVATE *lnma = (NMITEMACTIVATE *)lParam;
         int sel = lnma->iItem;
@@ -390,14 +429,21 @@ LRESULT UI_OnNotify(HWND hwnd, WPARAM wParam, LPARAM lParam)
                     while (last_backslash > g_current_path && *last_backslash != '\\') last_backslash--;
                     if (last_backslash == g_current_path) {
                         lstrcpy(g_current_path, "\\");
-                        g_current_cluster = 0;
                     } else {
                         *last_backslash = '\0';
+                    }
+                    if (g_cluster_depth > 0) {
+                        g_cluster_depth--;
+                        g_current_cluster = g_cluster_stack[g_cluster_depth];
+                    } else {
                         g_current_cluster = 0;
                     }
-                } else {
+                } else if (cluster >= 2) {
                     char new_path[260];
                     char item_name[32];
+                    if (g_cluster_depth < KH_MAX_DIR_DEPTH) {
+                        g_cluster_stack[g_cluster_depth++] = g_current_cluster;
+                    }
                     ListView_GetItemText(g_hwndList, sel, 0, item_name, sizeof(item_name));
                     if (lstrcmpi(g_current_path, "\\") == 0) {
                         wsprintf(new_path, "\\%s", item_name);
@@ -414,7 +460,6 @@ LRESULT UI_OnNotify(HWND hwnd, WPARAM wParam, LPARAM lParam)
     return 0;
 }
 
-/* ---------- Modal-Dialog: "Neues Disk-Image erstellen" ---------- */
 INT_PTR CALLBACK DlgNewImageProc(HWND hDlg, UINT msg, WPARAM wParam, LPARAM lParam)
 {
     (void)lParam;
@@ -564,7 +609,6 @@ int UI_GetNewImageResult(const GEOMETRY **out_geo, char *out_label, int label_ma
     return 1;
 }
 
-
 static void About_ToggleIntro(HWND hDlg)
 {
     g_introPlaying = !g_introPlaying;
@@ -708,7 +752,6 @@ void UI_PlayRetroIntro(HWND hwndParent)
     UI_ShowAboutDialog(hwndParent);
 }
 
-/* ---------- WndProc ---------- */
 static LONG CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
     switch (msg) {
@@ -748,7 +791,7 @@ static LONG CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
                 lvc.iSubItem = 3; lvc.pszText = "Datum";   lvc.cx = 120; ListView_InsertColumn(g_hwndList, 3, &lvc);
             }
 
-            UI_UpdateStatusBarFull(NULL, 0, 0, 0);
+            UI_UpdateStatusBarFull(NULL, 0, 0, 0, g_current_path);
             {
                 RECT rc;
                 GetClientRect(hwnd, &rc);
@@ -835,7 +878,6 @@ static LONG CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
     return 0;
 }
 
-/* ---------- UI_CreateMainWnd ---------- */
 HWND UI_CreateMainWnd(HINSTANCE hInstance, int nCmdShow)
 {
     WNDCLASSEX wc;
@@ -903,7 +945,7 @@ HWND UI_CreateMainWnd(HINSTANCE hInstance, int nCmdShow)
     AppendMenu(hMenu, MF_POPUP, (UINT_PTR)hHelpMenu, "Hilfe");
 
     g_hWndMain = CreateWindowEx(
-        0, "KDSKCPYW_Class", "KLUTECH DISK COPY (WinNT Edition)",
+        0, "KDSKCPYW_Class", "KLUTECH DISK COPY v0.2701 (WinNT Edition)",
         WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 700, 480,
         NULL, hMenu, hInstance, NULL
     );

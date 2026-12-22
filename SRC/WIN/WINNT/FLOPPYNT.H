@@ -16,7 +16,7 @@ int FloppyNT_ReadDisk(u8 drive_letter, u8 *image_buffer, u32 image_size,
 int FloppyNT_WriteDisk(u8 drive_letter, const u8 *image_buffer, u32 image_size,
                        const GEOMETRY *geo, HWND hwnd_parent);
 
-/* Prueft, ob der Prozess mit Admin-Rechten laeuft (Tokenizer/ elevation). */
+/* Prueft, ob der Prozess mit Admin-Rechten laeuft. */
 int FloppyNT_IsAdmin(void);
 
 #endif /* FLOPPYNT_H */

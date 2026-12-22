@@ -32,7 +32,6 @@ const GEOMETRY GEOS[] = {
 static int g_confirm_ops = 1;
 void OnFileSaveAs(HWND hwnd);
 
-
 static u32 ComputeBufferCRC32(const u8 *buf, u32 size)
 {
     u32 crc = 0xFFFFFFFFUL;
@@ -97,6 +96,7 @@ void FreeImage(void)
     g_computed_crc = 0;
     g_crc_status_ok = 0;
     g_current_file[0] = '\0';
+    UI_ResetNavigation();
     SetWindowText(UI_GetLabelEditWnd(), "");
     UI_ClearListView();
     UI_UpdateStatusBarFull(NULL, 0, 0, 0, "\\");
@@ -124,8 +124,8 @@ void OnFileNew(HWND hwnd)
     g_crc_status_ok = 1;
     SetWindowText(UI_GetLabelEditWnd(), label);
     UI_UpdateStatus("Neues Disk-Image formatiert.");
-    UI_PopulateListView(g_image_buffer, g_image_size, g_current_geo, g_is_mk86, g_current_cluster);
-    UI_UpdateStatusBarFull(g_current_geo, g_image_size, g_is_mk86, 1, g_current_path);
+    UI_PopulateListView(g_image_buffer, g_image_size, g_current_geo, g_is_mk86, UI_GetCurrentCluster());
+    UI_UpdateStatusBarFull(g_current_geo, g_image_size, g_is_mk86, 1, UI_GetCurrentPath());
 }
 
 void OnFileOpen(HWND hwnd)
@@ -146,7 +146,6 @@ void OnFileOpen(HWND hwnd)
         u32 fsize;
         MK86_HEADER hdr;
         u8 *buf = NULL;
-        int is_mk86 = 0;
         if (!f) {
             MessageBox(hwnd, "Fehler beim Oeffnen der Datei.", "Fehler", MB_OK | MB_ICONERROR);
             return;
@@ -192,16 +191,15 @@ void OnFileOpen(HWND hwnd)
                 g_crc_status_ok = (g_computed_crc == hdr.data_crc32);
                 {
                     char lbl[16];
+                    int k;
                     memset(lbl, 0, sizeof(lbl));
                     memcpy(lbl, hdr.label, 11);
-                    {
-                        int k = 10;
-                        while (k >= 0 && lbl[k] == ' ') { lbl[k] = '\0'; k--; }
-                    }
+                    k = 10;
+                    while (k >= 0 && lbl[k] == ' ') { lbl[k] = '\0'; k--; }
                     SetWindowText(UI_GetLabelEditWnd(), lbl);
                 }
                 lstrcpy(g_current_file, szFile);
-                UI_PopulateListView(g_image_buffer, g_image_size, g_current_geo, g_is_mk86, g_current_cluster);
+                UI_PopulateListView(g_image_buffer, g_image_size, g_current_geo, g_is_mk86, UI_GetCurrentCluster());
                 UI_UpdateStatus("Disk-Image (MK86) erfolgreich geoeffnet.");
             }
         } else {
@@ -233,7 +231,7 @@ void OnFileOpen(HWND hwnd)
                 g_crc_status_ok = 1;
                 SetWindowText(UI_GetLabelEditWnd(), "DISKETTE");
                 lstrcpy(g_current_file, szFile);
-                UI_PopulateListView(g_image_buffer, g_image_size, g_current_geo, g_is_mk86, g_current_cluster);
+                UI_PopulateListView(g_image_buffer, g_image_size, g_current_geo, g_is_mk86, UI_GetCurrentCluster());
                 UI_UpdateStatus("Raw-Image erfolgreich geoeffnet.");
             }
         }
@@ -317,7 +315,7 @@ void OnImgLabel(HWND hwnd)
     memset(label, 0, sizeof(label));
     GetWindowText(UI_GetLabelEditWnd(), label, sizeof(label));
     if (FAT12_SetLabel(g_image_buffer, g_image_size, g_current_geo, g_is_mk86, label)) {
-        UI_PopulateListView(g_image_buffer, g_image_size, g_current_geo, g_is_mk86, g_current_cluster);
+        UI_PopulateListView(g_image_buffer, g_image_size, g_current_geo, g_is_mk86, UI_GetCurrentCluster());
         UI_UpdateStatus("Disketten-Label aktualisiert.");
     } else {
         MessageBox(hwnd, "Fehler beim Aktualisieren des Labels im FAT12-Bootsektor.", "Fehler", MB_OK | MB_ICONERROR);
@@ -364,8 +362,9 @@ void OnImgAddFile(HWND hwnd)
                     }
                     fname = last_slash;
                     if (fread(fbuf, 1, (size_t)fsize, f) == (size_t)fsize) {
-                        if (FAT12_AddFile(g_image_buffer, g_image_size, g_current_geo, g_is_mk86, szFile, fname)) {
-                            UI_PopulateListView(g_image_buffer, g_image_size, g_current_geo, g_is_mk86, g_current_cluster);
+                        if (FAT12_AddFileInDir(g_image_buffer, g_image_size, g_current_geo, g_is_mk86,
+                                               UI_GetCurrentCluster(), szFile, fname)) {
+                            UI_PopulateListView(g_image_buffer, g_image_size, g_current_geo, g_is_mk86, UI_GetCurrentCluster());
                             UI_UpdateStatus("Datei erfolgreich zum Image hinzugefuegt.");
                         } else {
                             MessageBox(hwnd, "Fehler beim Hinzufuegen der Datei (FAT12 voll/Fehler).", "Fehler", MB_OK | MB_ICONERROR);
@@ -416,7 +415,7 @@ void OnFloppyRead(HWND hwnd, u8 drive)
         g_computed_crc = ComputeBufferCRC32(g_image_buffer, g_image_size);
         g_crc_status_ok = 1;
         SetWindowText(UI_GetLabelEditWnd(), "DISKETTE");
-        UI_PopulateListView(g_image_buffer, g_image_size, g_current_geo, g_is_mk86, g_current_cluster);
+        UI_PopulateListView(g_image_buffer, g_image_size, g_current_geo, g_is_mk86, UI_GetCurrentCluster());
         UI_UpdateStatus("Diskette erfolgreich gelesen.");
     } else {
         free(buf);
@@ -463,21 +462,18 @@ void OnOptionsDefaultFmt(HWND hwnd)
 static void RefreshListView(void)
 {
     if (g_image_buffer) {
-        UI_PopulateListView(g_image_buffer, g_image_size, g_current_geo, g_is_mk86, g_current_cluster);
+        UI_PopulateListView(g_image_buffer, g_image_size, g_current_geo, g_is_mk86, UI_GetCurrentCluster());
         UI_UpdateStatus("Ordner gewechselt.");
     }
 }
 
 int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow)
 {
-    HWND hWnd;
     MSG msg;
     (void)hPrevInstance;
     (void)lpCmdLine;
     if (!UI_CreateMainWnd(hInstance, nCmdShow)) return 1;
-    hWnd = UI_GetMainWnd();
     UI_SetListViewRefreshCallback(RefreshListView);
-    (void)hWnd;
     while (GetMessage(&msg, NULL, 0, 0)) {
         TranslateMessage(&msg);
         DispatchMessage(&msg);

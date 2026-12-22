@@ -129,6 +129,7 @@ void KHIntro_DrawFrame(HDC hdc, const RECT *rcBounds, int step, int paused)
     const char *t1 = "KLUTECH DISK COPY";
     const char *t2 = "Win9x GUI Edition";
     const char *t3 = "Version 0.2701 | (c) Otacon86 / KLUTECH";
+    /* Update: 0.2701 */
 
     (void)paused;
 

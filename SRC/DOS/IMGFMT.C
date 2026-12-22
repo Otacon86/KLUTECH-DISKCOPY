@@ -101,6 +101,9 @@ int Img_SaveMK86(const char *filename, u16 xms_handle, const GEOMETRY *geo, cons
     if (!filename || !filename[0] || !geo || geo->total_bytes == 0UL) {
         return -1;
     }
+    if (xms_handle == 0xFFFF) {
+        return -9; /* XMS Handle ungültig */
+    }
     if (!xms_handle) {
         return -8;  /* Kein Image im XMS geladen (ungueltiger XMS-Handle) */
     }
