@@ -95,6 +95,7 @@ const char *UI_GetCurrentPath(void);
 void    UI_SetCurrentPath(const char *path);
 u16     UI_GetCurrentCluster(void);
 void    UI_SetCurrentCluster(u16 cluster);
+void    UI_ResetNavigation(void);
 
 /* ListView-Refresh-Callback (wird bei Ordnerwechsel vom Hauptfenster gesetzt) */
 typedef void (*ListViewRefreshFunc)(void);
@@ -115,5 +116,3 @@ void    UI_PlayRetroIntro(HWND hwndParent);
 void    UI_ShowAboutDialog(HWND hwndParent);
 
 #endif /* KHDCW9X_UI_H */
-
-

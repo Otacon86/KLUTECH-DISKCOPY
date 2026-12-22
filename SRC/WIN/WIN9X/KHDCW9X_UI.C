@@ -8,6 +8,24 @@
 #include "KHDCW9X_UI.H"
 #include "KHINTRO.H"
 
+/* ---------- Pfad-Navigation ---------- */
+char g_current_path[260] = "\\";
+u16  g_current_cluster = 0;
+
+const char *UI_GetCurrentPath(void) { return g_current_path; }
+void UI_SetCurrentPath(const char *path) { if (path) lstrcpyn(g_current_path, path, sizeof(g_current_path)); }
+u16 UI_GetCurrentCluster(void) { return g_current_cluster; }
+void UI_SetCurrentCluster(u16 cluster) { g_current_cluster = cluster; }
+
+void UI_ResetNavigation(void)
+{
+    lstrcpy(g_current_path, "\\");
+    g_current_cluster = 0;
+}
+
+ListViewRefreshFunc g_listview_refresh_callback = NULL;
+void UI_SetListViewRefreshCallback(ListViewRefreshFunc cb) { g_listview_refresh_callback = cb; }
+
 /* ---------- Globale Fenster-Handles ---------- */
 static HINSTANCE g_hInst = NULL;
 static HWND g_hWndMain = NULL;
@@ -64,16 +82,18 @@ void UI_UpdateStatus(const char *msg)
     if (g_hwndStatus) SendMessage(g_hwndStatus, SB_SETTEXT, 0, (LPARAM)msg);
 }
 
-void UI_UpdateStatusBarFull(const GEOMETRY *geo, u32 image_size, int is_mk86, int crc_ok)
+void UI_UpdateStatusBarFull(const GEOMETRY *geo, u32 image_size, int is_mk86, int crc_ok, const char *path)
 {
     char szFmt[64];
     char szGeom[64];
     char szCrc[64];
-    char szBuf[256];
+    char szPath[128];
+    char szBuf[384];
 
     lstrcpy(szFmt, "Format: Unbekannt");
     lstrcpy(szGeom, "Geometrie: C/H/S");
     lstrcpy(szCrc, "CRC32: --");
+    lstrcpy(szPath, "Pfad: \\");
 
     if (geo) {
         wsprintf(szFmt, "Format: %s", geo->name);
@@ -83,7 +103,10 @@ void UI_UpdateStatusBarFull(const GEOMETRY *geo, u32 image_size, int is_mk86, in
         if (is_mk86) wsprintf(szCrc, "CRC32: %s", crc_ok ? "OK" : "FEHLER");
         else lstrcpy(szCrc, "CRC32: Raw/IMG");
     }
-    wsprintf(szBuf, "%s | %s | %s", szFmt, szGeom, szCrc);
+    if (path && path[0]) {
+        wsprintf(szPath, "Pfad: %s", path);
+    }
+    wsprintf(szBuf, "%s | %s | %s | %s", szFmt, szGeom, szCrc, szPath);
     if (g_hwndStatus) SendMessage(g_hwndStatus, SB_SETTEXT, 0, (LPARAM)szBuf);
 }
 
@@ -92,7 +115,7 @@ void UI_ClearListView(void)
     if (g_hwndList) ListView_DeleteAllItems(g_hwndList);
 }
 
-static void ListViewCallbackAdapter(const char *name, u32 size, int is_dir, u16 date, u16 time, u8 attr)
+static void ListViewCallbackAdapter(const char *name, u32 size, int is_dir, u16 date, u16 time, u8 attr, u16 entry_cluster)
 {
     char size_buf[32];
     char type_buf[32];
@@ -124,10 +147,11 @@ static void ListViewCallbackAdapter(const char *name, u32 size, int is_dir, u16 
 
     count = ListView_GetItemCount(g_hwndList);
     memset(&lvi, 0, sizeof(lvi));
-    lvi.mask = LVIF_TEXT;
+    lvi.mask = LVIF_TEXT | LVIF_PARAM;
     lvi.iItem = count;
     lvi.iSubItem = 0;
     lvi.pszText = (LPSTR)name;
+    lvi.lParam = (LPARAM)entry_cluster;
     ListView_InsertItem(g_hwndList, &lvi);
 
     ListView_SetItemText(g_hwndList, count, 1, size_buf);
@@ -135,15 +159,32 @@ static void ListViewCallbackAdapter(const char *name, u32 size, int is_dir, u16 
     ListView_SetItemText(g_hwndList, count, 3, date_buf);
 }
 
-void UI_PopulateListView(const u8 *image_buffer, u32 image_size, const GEOMETRY *geo, int is_mk86)
+void UI_PopulateListView(const u8 *image_buffer, u32 image_size, const GEOMETRY *geo, int is_mk86, u16 start_cluster)
 {
     UI_ClearListView();
     if (!image_buffer || !geo) {
-        UI_UpdateStatusBarFull(geo, image_size, is_mk86, 0);
+        UI_UpdateStatusBarFull(geo, image_size, is_mk86, 0, g_current_path);
         return;
     }
-    FAT12_ReadDirectory(image_buffer, image_size, geo, is_mk86, ListViewCallbackAdapter);
-    UI_UpdateStatusBarFull(geo, image_size, is_mk86, 1);
+
+    /* ".." Eintrag hinzufuegen, wenn wir nicht im Root sind */
+    if (start_cluster != 0) {
+        LVITEM lvi;
+        int count = ListView_GetItemCount(g_hwndList);
+        memset(&lvi, 0, sizeof(lvi));
+        lvi.mask = LVIF_TEXT | LVIF_PARAM;
+        lvi.iItem = count;
+        lvi.iSubItem = 0;
+        lvi.pszText = "..";
+        lvi.lParam = 0xFFFF;
+        ListView_InsertItem(g_hwndList, &lvi);
+        ListView_SetItemText(g_hwndList, count, 1, "<DIR>");
+        ListView_SetItemText(g_hwndList, count, 2, "Ordner");
+        ListView_SetItemText(g_hwndList, count, 3, "-");
+    }
+
+    FAT12_ReadDirectory(image_buffer, image_size, geo, is_mk86, start_cluster, ListViewCallbackAdapter);
+    UI_UpdateStatusBarFull(geo, image_size, is_mk86, 1, g_current_path);
 }
 
 /* ---------- Toolbar-Setup mit eigener ImageList und Ressourcen-Icons ---------- */
@@ -203,8 +244,8 @@ static void UI_CreateToolbar(HWND hwndParent)
         tb[8].iBitmap = 6;  tb[8].idCommand = IDM_FLOPPY_READA;  tb[8].fsState = TBSTATE_ENABLED; tb[8].fsStyle = TBSTYLE_BUTTON;
         tb[9].iBitmap = 7;  tb[9].idCommand = IDM_FLOPPY_WRITEA; tb[9].fsState = TBSTATE_ENABLED; tb[9].fsStyle = TBSTYLE_BUTTON;
         tb[10].fsStyle = TBSTYLE_SEP;
-        tb[11].iBitmap = 8; tb[11].idCommand = IDM_FLOPPY_READB;  tb[11].fsState = TBSTATE_ENABLED; tb[11].fsStyle = TBSTYLE_BUTTON;
-        tb[12].iBitmap = 9; tb[12].idCommand = IDM_FLOPPY_WRITEB; tb[12].fsState = TBSTATE_ENABLED; tb[12].fsStyle = TBSTYLE_BUTTON;
+        tb[11].iBitmap = 8;  tb[11].idCommand = IDM_FLOPPY_READB;  tb[11].fsState = TBSTATE_ENABLED; tb[11].fsStyle = TBSTYLE_BUTTON;
+        tb[12].iBitmap = 9;  tb[12].idCommand = IDM_FLOPPY_WRITEB; tb[12].fsState = TBSTATE_ENABLED; tb[12].fsStyle = TBSTYLE_BUTTON;
         tb[13].fsStyle = TBSTYLE_SEP;
         tb[14].iBitmap = 10; tb[14].idCommand = IDM_IMG_INFO;     tb[14].fsState = TBSTATE_ENABLED; tb[14].fsStyle = TBSTYLE_BUTTON;
 
@@ -536,7 +577,6 @@ int UI_GetNewImageResult(const GEOMETRY **out_geo, char *out_label, int label_ma
     return 1;
 }
 
-
 static void About_ToggleIntro(HWND hDlg)
 {
     g_introPlaying = !g_introPlaying;
@@ -720,7 +760,7 @@ static LONG CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
                 lvc.iSubItem = 3; lvc.pszText = "Datum";   lvc.cx = 120; ListView_InsertColumn(g_hwndList, 3, &lvc);
             }
 
-            UI_UpdateStatusBarFull(NULL, 0, 0, 0);
+            UI_UpdateStatusBarFull(NULL, 0, 0, 0, g_current_path);
             {
                 RECT rc;
                 GetClientRect(hwnd, &rc);
@@ -796,8 +836,8 @@ static LONG CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         return DefWindowProc(hwnd, msg, wParam, lParam);
 
     case WM_DESTROY:
-        KHIntro_CleanupAudio();
         FreeImage();
+        KHIntro_CleanupAudio();
         PostQuitMessage(0);
         break;
 

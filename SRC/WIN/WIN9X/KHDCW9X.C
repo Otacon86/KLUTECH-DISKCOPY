@@ -89,6 +89,7 @@ static int WriteImageFile(const char *path, HWND hwnd, int *out_is_mk86)
 
         fwrite(&hdr, 1, sizeof(hdr), f);
         fwrite(g_image_buffer, 1, g_image_size, f);
+        memcpy(&g_mk86_header, &hdr, sizeof(hdr));
         *out_is_mk86 = 1;
     } else {
         fwrite(g_image_buffer, 1, g_image_size, f);
@@ -107,10 +108,12 @@ void FreeImage(void)
     }
     g_image_size = 0;
     g_current_geo = NULL;
+    memset(&g_mk86_header, 0, sizeof(g_mk86_header));
     g_is_mk86 = 0;
     g_computed_crc = 0;
     g_crc_status_ok = 0;
     g_current_file[0] = '\0';
+    UI_ResetNavigation();
     SetWindowText(UI_GetLabelEditWnd(), "");
     UI_ClearListView();
     UI_UpdateStatusBarFull(NULL, 0, 0, 0, "\\");
@@ -145,8 +148,8 @@ void OnFileNew(HWND hwnd)
 
     SetWindowText(UI_GetLabelEditWnd(), label);
     UI_UpdateStatus("Neues Disk-Image formatiert.");
-    UI_PopulateListView(g_image_buffer, g_image_size, g_current_geo, g_is_mk86, g_current_cluster);
-    UI_UpdateStatusBarFull(g_current_geo, g_image_size, g_is_mk86, 1, g_current_path);
+    UI_PopulateListView(g_image_buffer, g_image_size, g_current_geo, g_is_mk86, UI_GetCurrentCluster());
+    UI_UpdateStatusBarFull(g_current_geo, g_image_size, g_is_mk86, 1, UI_GetCurrentPath());
 }
 
 void OnFileOpen(HWND hwnd)
@@ -209,7 +212,15 @@ void OnFileOpen(HWND hwnd)
 
             g_computed_crc = ComputeBufferCRC32(g_image_buffer, g_image_size);
             g_crc_status_ok = (g_computed_crc == g_mk86_header.data_crc32);
-            SetWindowText(UI_GetLabelEditWnd(), g_mk86_header.label);
+            {
+                char lbl[16];
+                int k;
+                memset(lbl, 0, sizeof(lbl));
+                memcpy(lbl, g_mk86_header.label, 11);
+                k = 10;
+                while (k >= 0 && lbl[k] == ' ') { lbl[k] = '\0'; k--; }
+                SetWindowText(UI_GetLabelEditWnd(), lbl);
+            }
         } else {
             rewind(f);
             buf = (u8 *)malloc(fsize);
@@ -236,8 +247,8 @@ void OnFileOpen(HWND hwnd)
         }
 
         UI_UpdateStatus("Image geladen.");
-        UI_PopulateListView(g_image_buffer, g_image_size, g_current_geo, g_is_mk86, g_current_cluster);
-        UI_UpdateStatusBarFull(g_current_geo, g_image_size, g_is_mk86, g_crc_status_ok, g_current_path);
+        UI_PopulateListView(g_image_buffer, g_image_size, g_current_geo, g_is_mk86, UI_GetCurrentCluster());
+        UI_UpdateStatusBarFull(g_current_geo, g_image_size, g_is_mk86, g_crc_status_ok, UI_GetCurrentPath());
     }
 }
 
@@ -268,7 +279,7 @@ void OnFileSaveAs(HWND hwnd)
             g_crc_status_ok = 1;
             lstrcpyn(g_current_file, szFile, MAX_PATH);
             UI_UpdateStatus("Image gespeichert.");
-            UI_UpdateStatusBarFull(g_current_geo, g_image_size, g_is_mk86, g_crc_status_ok, g_current_path);
+            UI_UpdateStatusBarFull(g_current_geo, g_image_size, g_is_mk86, g_crc_status_ok, UI_GetCurrentPath());
         }
     }
 }
@@ -289,7 +300,7 @@ void OnFileSave(HWND hwnd)
         g_is_mk86 = is_mk86;
         g_crc_status_ok = 1;
         UI_UpdateStatus("Image gespeichert.");
-        UI_UpdateStatusBarFull(g_current_geo, g_image_size, g_is_mk86, g_crc_status_ok, g_current_path);
+        UI_UpdateStatusBarFull(g_current_geo, g_image_size, g_is_mk86, g_crc_status_ok, UI_GetCurrentPath());
     }
 }
 
@@ -324,7 +335,8 @@ void OnImgExtract(HWND hwnd)
         ofn.Flags = OFN_PATHMUSTEXIST | OFN_OVERWRITEPROMPT;
 
         if (GetSaveFileName(&ofn)) {
-            if (FAT12_ExtractFile(g_image_buffer, g_image_size, g_current_geo, g_is_mk86, filename, szFile)) {
+            if (FAT12_ExtractFileInDir(g_image_buffer, g_image_size, g_current_geo, g_is_mk86,
+                                       UI_GetCurrentCluster(), filename, szFile)) {
                 UI_UpdateStatus("Datei erfolgreich extrahiert.");
                 MessageBox(hwnd, "Datei erfolgreich extrahiert.", "Extrahieren", MB_OK | MB_ICONINFORMATION);
             } else {
@@ -358,13 +370,14 @@ void OnImgAddFile(HWND hwnd)
         if (fname) fname++;
         else fname = szFile;
 
-        if (FAT12_AddFile(g_image_buffer, g_image_size, g_current_geo, g_is_mk86, szFile, fname)) {
+        if (FAT12_AddFileInDir(g_image_buffer, g_image_size, g_current_geo, g_is_mk86,
+                               UI_GetCurrentCluster(), szFile, fname)) {
             g_computed_crc = ComputeBufferCRC32(g_image_buffer, g_image_size);
-            UI_PopulateListView(g_image_buffer, g_image_size, g_current_geo, g_is_mk86, g_current_cluster);
+            UI_PopulateListView(g_image_buffer, g_image_size, g_current_geo, g_is_mk86, UI_GetCurrentCluster());
             UI_UpdateStatus("Datei zum Image hinzugefuegt.");
             MessageBox(hwnd, "Datei erfolgreich zum Image hinzugefuegt.", "Hinzufuegen", MB_OK | MB_ICONINFORMATION);
         } else {
-            MessageBox(hwnd, "Fehler beim Hinzufuegen (Image voll oder Root-Verzeichnis voll).", "Fehler", MB_OK | MB_ICONERROR);
+            MessageBox(hwnd, "Fehler beim Hinzufuegen (Image voll oder Verzeichnis voll).", "Fehler", MB_OK | MB_ICONERROR);
         }
     }
 }
@@ -381,9 +394,10 @@ void OnImgDelFile(HWND hwnd)
 
     if (!g_confirm_ops ||
         MessageBox(hwnd, "Moechten Sie diese Datei wirklich aus dem Image entfernen?", "Datei entfernen", MB_YESNO | MB_ICONQUESTION) == IDYES) {
-        if (FAT12_RemoveFile(g_image_buffer, g_image_size, g_current_geo, g_is_mk86, filename)) {
+        if (FAT12_RemoveFileInDir(g_image_buffer, g_image_size, g_current_geo, g_is_mk86,
+                                  UI_GetCurrentCluster(), filename)) {
             g_computed_crc = ComputeBufferCRC32(g_image_buffer, g_image_size);
-            UI_PopulateListView(g_image_buffer, g_image_size, g_current_geo, g_is_mk86, g_current_cluster);
+            UI_PopulateListView(g_image_buffer, g_image_size, g_current_geo, g_is_mk86, UI_GetCurrentCluster());
             UI_UpdateStatus("Datei aus Image entfernt.");
         } else {
             MessageBox(hwnd, "Fehler beim Entfernen der Datei.", "Fehler", MB_OK | MB_ICONERROR);
@@ -417,6 +431,7 @@ void OnFloppyRead(HWND hwnd, u8 drive)
                 return;
             }
         }
+        UI_ResetNavigation();
         if (Floppy9X_ReadDisk(drive, g_image_buffer, g_image_size, g_current_geo, hwnd)) {
             char lbl[16];
             g_is_mk86 = 0;
@@ -425,7 +440,7 @@ void OnFloppyRead(HWND hwnd, u8 drive)
             if (FAT12_GetLabel(g_image_buffer, g_image_size, g_current_geo, g_is_mk86, lbl, sizeof(lbl))) {
                 SetWindowText(UI_GetLabelEditWnd(), lbl);
             }
-            UI_PopulateListView(g_image_buffer, g_image_size, g_current_geo, g_is_mk86, g_current_cluster);
+            UI_PopulateListView(g_image_buffer, g_image_size, g_current_geo, g_is_mk86, UI_GetCurrentCluster());
             UI_UpdateStatus("Diskette erfolgreich eingelesen.");
         }
     }
@@ -468,7 +483,7 @@ void OnImgInfo(HWND hwnd)
         MessageBox(hwnd, "Kein Image geladen.", "Info", MB_OK | MB_ICONINFORMATION);
         return;
     }
-    wsprintf(msg, "KLUTECH DISK COPY - Info\n\nDatei: %s\nGroesse: %lu Bytes\nFormat: %s\nTyp: %s\nCRC32: 0x%08lX (%s)",
+    wsprintf(msg, "KLUTECH DISK COPY v0.2701 - Info\n\nDatei: %s\nGroesse: %lu Bytes\nFormat: %s\nTyp: %s\nCRC32: 0x%08lX (%s)",
              g_current_file[0] ? g_current_file : "(Unbenannt)",
              g_image_size,
              g_current_geo ? g_current_geo->name : "Unbekannt",
@@ -503,7 +518,7 @@ void OnOptionsDefaultFmt(HWND hwnd)
 static void RefreshListView(void)
 {
     if (g_image_buffer) {
-        UI_PopulateListView(g_image_buffer, g_image_size, g_current_geo, g_is_mk86, g_current_cluster);
+        UI_PopulateListView(g_image_buffer, g_image_size, g_current_geo, g_is_mk86, UI_GetCurrentCluster());
         UI_UpdateStatus("Ordner gewechselt.");
     }
 }

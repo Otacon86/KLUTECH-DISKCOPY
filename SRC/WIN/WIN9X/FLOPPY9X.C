@@ -5,7 +5,19 @@
 #include <string.h>
 #include "FLOPPY9X.H"
 
-static int SeekDeviceOffset(HANDLE hDevice, u32 offset)
+#ifndef INVALID_SET_FILE_POINTER
+#define INVALID_SET_FILE_POINTER ((DWORD)-1)
+#endif
+
+static char NormalizeDriveLetter9X(u8 drive_letter)
+{
+    char c = (char)drive_letter;
+    if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+    if (c < 'A' || c > 'Z') c = 'A';
+    return c;
+}
+
+static int SeekDeviceOffset9X(HANDLE hDevice, u32 offset)
 {
     LARGE_INTEGER li;
     li.QuadPart = (LONGLONG)offset;
@@ -18,14 +30,18 @@ static int SeekDeviceOffset(HANDLE hDevice, u32 offset)
 
 int Floppy9X_ReadDisk(u8 drive_letter, u8 *image_buffer, u32 image_size, const GEOMETRY *geo, HWND hwnd_parent)
 {
+    char drv;
     char dev_name[32];
     HANDLE hDevice;
     DWORD bytes_read = 0;
+    DWORD err = 0;
     int success = 0;
 
     if (!image_buffer || !geo || image_size == 0) return 0;
 
-    wsprintf(dev_name, "\\\\.\\%c:", drive_letter);
+    drv = NormalizeDriveLetter9X(drive_letter);
+    wsprintf(dev_name, "\\\\.\\%c:", drv);
+
     hDevice = CreateFile(dev_name, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
                          OPEN_EXISTING, FILE_FLAG_NO_BUFFERING | FILE_FLAG_WRITE_THROUGH, NULL);
 
@@ -35,18 +51,21 @@ int Floppy9X_ReadDisk(u8 drive_letter, u8 *image_buffer, u32 image_size, const G
     }
 
     if (hDevice == INVALID_HANDLE_VALUE) {
-        char msg[256];
-        DWORD err = GetLastError();
+        char msg[320];
+        err = GetLastError();
         if (err == 2) {
-            wsprintf(msg, "Zugriff auf Diskettenlaufwerk %c: fehlgeschlagen (Fehler %lu).\n\n"
-                          "Mögliche Ursachen:\n"
-                          "- Kein Disketten-Image in der VM/Emulation eingelegt\n"
-                          "- Laufwerk %c: existiert nicht oder ist nicht bereit\n"
-                          "- Direkter Laufwerkszugriff von der Umgebung blockiert",
-                     drive_letter, err, drive_letter);
+            wsprintf(msg,
+                     "Zugriff auf Diskettenlaufwerk %c: fehlgeschlagen (Fehler %lu).\n\n"
+                     "Moegliche Ursachen:\n"
+                     "- Kein Disketten-Image in der VM/Emulation eingelegt\n"
+                     "- Laufwerk %c: existiert nicht oder ist nicht bereit\n"
+                     "- Direkter Laufwerkszugriff von der Umgebung blockiert",
+                     drv, err, drv);
         } else {
-            wsprintf(msg, "Zugriff auf Diskettenlaufwerk %c: fehlgeschlagen (Fehler %lu).\nMedium eingelegt oder Rechte pruefen.",
-                     drive_letter, err);
+            wsprintf(msg,
+                     "Zugriff auf Diskettenlaufwerk %c: fehlgeschlagen (Fehler %lu).\n"
+                     "Medium eingelegt oder Rechte pruefen.",
+                     drv, err);
         }
         MessageBox(hwnd_parent, msg, "Windows Floppy I/O Fehler", MB_OK | MB_ICONERROR);
         return 0;
@@ -58,10 +77,10 @@ int Floppy9X_ReadDisk(u8 drive_letter, u8 *image_buffer, u32 image_size, const G
         DWORD sector_size = 512;
         DWORD total_sectors = image_size / sector_size;
         DWORD i;
-        success = 1;
+        success = (total_sectors > 0) ? 1 : 0;
         for (i = 0; i < total_sectors; i++) {
             DWORD br = 0;
-            if (!SeekDeviceOffset(hDevice, i * sector_size) ||
+            if (!SeekDeviceOffset9X(hDevice, i * sector_size) ||
                 !ReadFile(hDevice, image_buffer + (i * sector_size), sector_size, &br, NULL) ||
                 br != sector_size) {
                 success = 0;
@@ -70,19 +89,20 @@ int Floppy9X_ReadDisk(u8 drive_letter, u8 *image_buffer, u32 image_size, const G
         }
     }
 
+    err = success ? 0 : GetLastError();
     CloseHandle(hDevice);
 
     if (!success) {
-        char msg[256];
-        DWORD err = GetLastError();
+        char msg[280];
         if (err == 2) {
-            wsprintf(msg, "Fehler beim Lesen der Diskette (Fehler %lu).\n\n"
-                          "Mögliche Ursachen:\n"
-                          "- Kein Disketten-Image in der VM/Emulation eingelegt\n"
-                          "- Laufwerk %c: nicht bereit oder nicht vorhanden",
-                     err, drive_letter);
+            wsprintf(msg,
+                     "Fehler beim Lesen der Diskette (Fehler %lu).\n\n"
+                     "Moegliche Ursachen:\n"
+                     "- Kein Disketten-Image in der VM/Emulation eingelegt\n"
+                     "- Laufwerk %c: nicht bereit oder nicht vorhanden",
+                     err, drv);
         } else {
-            wsprintf(msg, "Fehler beim Lesen der Diskette (Fehler %lu).", err);
+            wsprintf(msg, "Fehler beim Lesen der Diskette %c: (Fehler %lu).", drv, err);
         }
         MessageBox(hwnd_parent, msg, "Floppy I/O", MB_OK | MB_ICONERROR);
     }
@@ -91,14 +111,18 @@ int Floppy9X_ReadDisk(u8 drive_letter, u8 *image_buffer, u32 image_size, const G
 
 int Floppy9X_WriteDisk(u8 drive_letter, const u8 *image_buffer, u32 image_size, const GEOMETRY *geo, HWND hwnd_parent)
 {
+    char drv;
     char dev_name[32];
     HANDLE hDevice;
     DWORD bytes_written = 0;
+    DWORD err = 0;
     int success = 0;
 
     if (!image_buffer || !geo || image_size == 0) return 0;
 
-    wsprintf(dev_name, "\\\\.\\%c:", drive_letter);
+    drv = NormalizeDriveLetter9X(drive_letter);
+    wsprintf(dev_name, "\\\\.\\%c:", drv);
+
     hDevice = CreateFile(dev_name, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
                          OPEN_EXISTING, FILE_FLAG_NO_BUFFERING | FILE_FLAG_WRITE_THROUGH, NULL);
 
@@ -108,18 +132,21 @@ int Floppy9X_WriteDisk(u8 drive_letter, const u8 *image_buffer, u32 image_size, 
     }
 
     if (hDevice == INVALID_HANDLE_VALUE) {
-        char msg[256];
-        DWORD err = GetLastError();
+        char msg[320];
+        err = GetLastError();
         if (err == 2) {
-            wsprintf(msg, "Schreibzugriff auf Diskettenlaufwerk %c: fehlgeschlagen (Fehler %lu).\n\n"
-                          "Mögliche Ursachen:\n"
-                          "- Kein Disketten-Image in der VM/Emulation eingelegt\n"
-                          "- Laufwerk %c: existiert nicht oder ist nicht bereit\n"
-                          "- Direkter Laufwerkszugriff von der Umgebung blockiert",
-                     drive_letter, err, drive_letter);
+            wsprintf(msg,
+                     "Schreibzugriff auf Diskettenlaufwerk %c: fehlgeschlagen (Fehler %lu).\n\n"
+                     "Moegliche Ursachen:\n"
+                     "- Kein Disketten-Image in der VM/Emulation eingelegt\n"
+                     "- Laufwerk %c: existiert nicht oder ist nicht bereit\n"
+                     "- Direkter Laufwerkszugriff von der Umgebung blockiert",
+                     drv, err, drv);
         } else {
-            wsprintf(msg, "Schreibzugriff auf Diskettenlaufwerk %c: fehlgeschlagen (Fehler %lu).\nSchreibschutz aktiv oder kein Medium eingelegt?",
-                     drive_letter, err);
+            wsprintf(msg,
+                     "Schreibzugriff auf Diskettenlaufwerk %c: fehlgeschlagen (Fehler %lu).\n"
+                     "Schreibschutz aktiv oder kein Medium eingelegt?",
+                     drv, err);
         }
         MessageBox(hwnd_parent, msg, "Windows Floppy I/O Fehler", MB_OK | MB_ICONERROR);
         return 0;
@@ -131,10 +158,10 @@ int Floppy9X_WriteDisk(u8 drive_letter, const u8 *image_buffer, u32 image_size, 
         DWORD sector_size = 512;
         DWORD total_sectors = image_size / sector_size;
         DWORD i;
-        success = 1;
+        success = (total_sectors > 0) ? 1 : 0;
         for (i = 0; i < total_sectors; i++) {
             DWORD bw = 0;
-            if (!SeekDeviceOffset(hDevice, i * sector_size) ||
+            if (!SeekDeviceOffset9X(hDevice, i * sector_size) ||
                 !WriteFile(hDevice, image_buffer + (i * sector_size), sector_size, &bw, NULL) ||
                 bw != sector_size) {
                 success = 0;
@@ -143,20 +170,27 @@ int Floppy9X_WriteDisk(u8 drive_letter, const u8 *image_buffer, u32 image_size, 
         }
     }
 
-    FlushFileBuffers(hDevice);
+    err = success ? 0 : GetLastError();
+    if (success) {
+        if (!FlushFileBuffers(hDevice)) {
+            err = GetLastError();
+            success = 0;
+        }
+    }
+
     CloseHandle(hDevice);
 
     if (!success) {
-        char msg[256];
-        DWORD err = GetLastError();
+        char msg[280];
         if (err == 2) {
-            wsprintf(msg, "Fehler beim Schreiben der Diskette (Fehler %lu).\n\n"
-                          "Mögliche Ursachen:\n"
-                          "- Kein Disketten-Image in der VM/Emulation eingelegt\n"
-                          "- Laufwerk %c: nicht bereit oder nicht vorhanden",
-                     err, drive_letter);
+            wsprintf(msg,
+                     "Fehler beim Schreiben der Diskette (Fehler %lu).\n\n"
+                     "Moegliche Ursachen:\n"
+                     "- Kein Disketten-Image in der VM/Emulation eingelegt\n"
+                     "- Laufwerk %c: nicht bereit oder nicht vorhanden",
+                     err, drv);
         } else {
-            wsprintf(msg, "Fehler beim Schreiben der Diskette (Fehler %lu).", err);
+            wsprintf(msg, "Fehler beim Schreiben der Diskette %c: (Fehler %lu).", drv, err);
         }
         MessageBox(hwnd_parent, msg, "Floppy I/O", MB_OK | MB_ICONERROR);
     }
