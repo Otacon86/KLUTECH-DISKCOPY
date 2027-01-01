@@ -9,9 +9,7 @@
 *.ima
 *.zip
 bin/
-BIN/
 obj/
-OBJ/
 build/
 release/
 RELEASE/
